@@ -492,6 +492,13 @@ async def mark_gift_given(bot: Bot, user_id: int, manager_id: int | None = None)
     return True, replies.given_marked(mention)
 
 
+async def restart_participation(bot: Bot, user_id: int, chat_id: int):
+    """Сбрасывает участие админа и заново показывает экран выбора подарка."""
+    scheduler.cancel_job(f"task:{user_id}")
+    await db.reset_user_for_restart(user_id)
+    await send_welcome(bot, chat_id)
+
+
 # ---------------- ВОССТАНОВЛЕНИЕ ПОСЛЕ ПЕРЕЗАПУСКА ----------------
 
 async def recover_on_startup(bot: Bot):

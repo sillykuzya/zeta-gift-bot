@@ -33,6 +33,12 @@ def manager_kb(link: str) -> InlineKeyboardMarkup:
     return kb.as_markup()
 
 
+def restart_kb() -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text="🔄 НАЧАТЬ ЗАНОВО", callback_data="admin_restart")
+    return kb.as_markup()
+
+
 def given_kb(user_id: int) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text="✅ ВЫДАНО", callback_data=f"given:{user_id}")

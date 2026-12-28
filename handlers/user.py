@@ -117,7 +117,11 @@ async def cmd_start(message: Message):
         link = logic.manager_deeplink(config.MANAGER_USERNAME, user["nft_number"])
         await message.answer(replies.AWAITING_MANAGER_REMINDER, reply_markup=keyboards.manager_kb(link))
     elif status == config.STATUS_GIFT_GIVEN:
-        await message.answer(replies.GIFT_ALREADY_GIVEN)
+        if user_id in config.ADMIN_IDS:
+            # админу после выдачи даём кнопку пройти розыгрыш заново (для тестов)
+            await message.answer(replies.GIFT_ALREADY_GIVEN, reply_markup=keyboards.restart_kb())
+        else:
+            await message.answer(replies.GIFT_ALREADY_GIVEN)
 
 
 @router.callback_query(F.data == "show_reviews")
@@ -208,6 +212,25 @@ async def handle_photo(message: Message):
             await message.answer(replies.ALREADY_IN_REVIEW)
         else:
             await message.answer(replies.PHOTO_NOT_NEEDED)
+
+
+@router.callback_query(F.data == "admin_restart")
+async def cb_admin_restart(callback: CallbackQuery):
+    """Кнопка «НАЧАТЬ ЗАНОВО» под сообщением «подарок уже у тебя» — только для админов."""
+    if callback.from_user.id not in config.ADMIN_IDS:
+        await callback.answer()
+        return
+    user_id = callback.from_user.id
+    async with _lock_for(user_id):
+        user = await db.get_user(user_id)
+        if user is None or user["status"] != config.STATUS_GIFT_GIVEN:
+            await callback.answer("Уже сброшено")
+            return
+        await callback.answer("Начинаем заново 🔄")
+        await db.create_user_if_not_exists(user_id, callback.from_user.username)
+        chat_id = callback.message.chat.id
+        await _try_delete(callback.message)
+        await logic.restart_participation(callback.bot, user_id, chat_id)
 
 
 @router.callback_query(F.data == "check_subs")

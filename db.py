@@ -284,6 +284,21 @@ async def mark_gift_given_db(user_id: int, manager_id: int | None) -> bool:
         return val is not None
 
 
+async def reset_user_for_restart(user_id: int):
+    """Полный сброс участия для повторного прохождения (кнопка у админа после выдачи).
+    Чистит прогресс, подарок, отметку выдачи и антифрод-скриншоты пользователя."""
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute(
+                """UPDATE users SET status='new', task_text=NULL, task_photos='[]',
+                   task_started_at=NULL, attempts_step1=0, attempts_step2=0,
+                   locked_until=NULL, nft_number=NULL, gift_given_by=NULL, gift_given_at=NULL
+                   WHERE user_id=$1""",
+                user_id,
+            )
+            await conn.execute("DELETE FROM used_screenshots WHERE user_id=$1", user_id)
+
+
 async def unlock_user(user_id: int):
     """Снимает истёкшую блокировку: сбрасывает попытки и возвращает к началу заданий
     (подарок уже определён, статус gift_assigned)."""
