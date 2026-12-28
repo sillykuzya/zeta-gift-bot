@@ -12,6 +12,7 @@ import config
 import db
 import keyboards
 import logic
+import replies
 from states import SponsorStates, NFTStates, ModeratorStates, BroadcastStates, BanStates, TaskTextStates
 
 router = Router(name="admin")
@@ -29,6 +30,36 @@ async def cmd_admin(message: Message):
     if not is_admin(message.from_user.id):
         return
     await message.answer("⚙️ <b>Админ-панель</b>", reply_markup=keyboards.admin_main_kb())
+
+
+@router.callback_query(F.data == "adm:waiting")
+async def cb_admin_waiting(callback: CallbackQuery):
+    """Список тех, кто ждёт выдачи подарка: у каждого своя кнопка «✅ ВЫДАНО»,
+    чтобы не вводить /waiting и /given вручную."""
+    if not is_admin(callback.from_user.id):
+        return await callback.answer()
+    await callback.answer()
+    users = await db.users_with_status(config.STATUS_AWAITING_MANAGER)
+    if not users:
+        await callback.message.edit_text(
+            "🎁 <b>ЖДУТ ВЫДАЧИ</b>\n\nСейчас никто не ждёт подарок.",
+            reply_markup=keyboards.back_kb(),
+            parse_mode="HTML",
+        )
+        return
+    await callback.message.edit_text(
+        f"🎁 <b>ЖДУТ ВЫДАЧИ</b> · <b>{len(users)}</b>\n"
+        "Нажми «✅ ВЫДАНО» под карточкой получателя.",
+        reply_markup=keyboards.back_kb(),
+        parse_mode="HTML",
+    )
+    for u in users:
+        mention = logic.user_mention(u["user_id"], u["username"])
+        await callback.message.answer(
+            replies.manager_notify(mention, u["nft_number"]),
+            parse_mode="HTML",
+            reply_markup=keyboards.given_kb(u["user_id"]),
+        )
 
 
 @router.callback_query(F.data == "adm:main")

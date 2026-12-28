@@ -63,6 +63,7 @@ def admin_main_kb() -> InlineKeyboardMarkup:
     kb.button(text="👮 Модераторы", callback_data="adm:mods")
     kb.button(text="📊 Статистика", callback_data="adm:stats")
     kb.button(text="🧾 Очередь модерации", callback_data="adm:queue")
+    kb.button(text="🎁 Ждут выдачи", callback_data="adm:waiting")
     kb.button(text="✉️ Рассылка", callback_data="adm:broadcast")
     kb.button(text="🚫 Бан-лист", callback_data="adm:bans")
     kb.button(text="📝 Тексты заданий", callback_data="adm:texts")

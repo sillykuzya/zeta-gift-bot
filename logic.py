@@ -458,8 +458,10 @@ async def notify_managers(bot: Bot, user_id: int):
     user = await db.get_user(user_id)
     mention = user_mention(user_id, user["username"])
     text = replies.manager_notify(mention, user["nft_number"])
-    recipients = config.MANAGER_IDS or config.ADMIN_IDS
-    for recipient_id in recipients:
+    # Карточку с кнопкой «ВЫДАНО» получают и менеджеры, и админы (без дублей):
+    # достаточно одного нажатия из любого чата, команды вводить не нужно.
+    recipients = config.MANAGER_IDS | config.ADMIN_IDS
+    for recipient_id in sorted(recipients):
         await send_message_safe(
             bot, recipient_id, text, parse_mode="HTML", reply_markup=keyboards.given_kb(user_id)
         )
