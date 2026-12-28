@@ -1,0 +1,19 @@
+# секреты
+.env
+
+# виртуальные окружения
+venv/
+.venv/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# логи и прочее
+*.log
+.DS_Store
+.neon
+.env.local

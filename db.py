@@ -15,6 +15,16 @@ CREATE TABLE IF NOT EXISTS users (
     attempts_step2 INT NOT NULL DEFAULT 0,
     locked_until TIMESTAMPTZ,
     nft_number INT,
+    gift_given_by BIGINT,
+    gift_given_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS used_screenshots (
+    file_unique_id TEXT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    step INT NOT NULL,
+    confirmed BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -76,18 +86,39 @@ DEFAULT_STEP2_TEXTS = [
     "Подписался, жду ещё",
 ]
 
+# Простые миграции для уже существующих баз (CREATE TABLE IF NOT EXISTS новые колонки не добавит)
+MIGRATIONS = [
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS gift_given_by BIGINT",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS gift_given_at TIMESTAMPTZ",
+]
+
 pool: asyncpg.Pool | None = None
 
 
 async def create_pool(dsn: str) -> asyncpg.Pool:
     global pool
-    pool = await asyncpg.create_pool(dsn=dsn, statement_cache_size=0)
+    pool = await asyncpg.create_pool(
+        dsn=dsn,
+        min_size=1,
+        max_size=10,
+        command_timeout=30,
+        statement_cache_size=0,
+    )
     return pool
+
+
+async def close_pool():
+    global pool
+    if pool is not None:
+        await pool.close()
+        pool = None
 
 
 async def init_db():
     async with pool.acquire() as conn:
         await conn.execute(SCHEMA)
+        for migration in MIGRATIONS:
+            await conn.execute(migration)
         count = await conn.fetchval("SELECT count(*) FROM task_texts")
         if count == 0:
             for t in DEFAULT_STEP1_TEXTS:
@@ -105,9 +136,11 @@ async def get_user(user_id: int):
 
 async def get_user_by_username(username: str):
     username = username.lstrip("@")
+    # экранируем спецсимволы LIKE (%, _, \), чтобы «a_b» не матчил «axb»
+    escaped = username.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     async with pool.acquire() as conn:
         return await conn.fetchrow(
-            "SELECT * FROM users WHERE username ILIKE $1", username
+            "SELECT * FROM users WHERE username ILIKE $1 ESCAPE '\\'", escaped
         )
 
 
@@ -139,6 +172,33 @@ async def create_user_if_not_exists(user_id: int, username: str | None):
 async def set_status(user_id: int, status: str):
     async with pool.acquire() as conn:
         await conn.execute("UPDATE users SET status=$1 WHERE user_id=$2", status, user_id)
+
+
+async def update_username(user_id: int, username: str | None):
+    """Обновляет @username, если пользователь сменил его после /start."""
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE users SET username=$2 WHERE user_id=$1 AND username IS DISTINCT FROM $2",
+            user_id, username,
+        )
+
+
+async def transition_status(user_id: int, from_status: str, to_status: str) -> bool:
+    """Атомарно меняет статус, только если он сейчас равен from_status.
+    Возвращает True, если переход выполнен (защищает от двойных кликов и гонок)."""
+    async with pool.acquire() as conn:
+        val = await conn.fetchval(
+            "UPDATE users SET status=$2 WHERE user_id=$1 AND status=$3 RETURNING 1",
+            user_id, to_status, from_status,
+        )
+        return val is not None
+
+
+async def get_users_by_statuses(statuses: list[str]):
+    async with pool.acquire() as conn:
+        return await conn.fetch(
+            "SELECT * FROM users WHERE status = ANY($1::text[])", statuses
+        )
 
 
 async def set_task(user_id: int, status: str, task_text: str):
@@ -204,6 +264,29 @@ async def is_locked(user_id: int) -> bool:
         return False
 
 
+async def mark_gift_given_db(user_id: int, manager_id: int | None) -> bool:
+    """Атомарно отмечает выдачу подарка и запоминает, кто её оформил."""
+    async with pool.acquire() as conn:
+        val = await conn.fetchval(
+            """UPDATE users SET status='gift_given', gift_given_by=$2, gift_given_at=now()
+               WHERE user_id=$1 AND status='awaiting_manager' RETURNING 1""",
+            user_id, manager_id,
+        )
+        return val is not None
+
+
+async def unlock_user(user_id: int):
+    """Снимает истёкшую блокировку: сбрасывает попытки и возвращает к началу заданий
+    (подарок уже определён, статус gift_assigned)."""
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """UPDATE users SET status='gift_assigned', locked_until=NULL,
+               attempts_step1=0, attempts_step2=0, task_text=NULL, task_photos='[]'
+               WHERE user_id=$1""",
+            user_id,
+        )
+
+
 async def set_nft_number(user_id: int, number: int):
     async with pool.acquire() as conn:
         await conn.execute("UPDATE users SET nft_number=$1 WHERE user_id=$2", number, user_id)
@@ -255,6 +338,18 @@ async def list_sponsors(active_only: bool = True):
         if active_only:
             return await conn.fetch("SELECT * FROM sponsors WHERE active=TRUE ORDER BY id")
         return await conn.fetch("SELECT * FROM sponsors ORDER BY id")
+
+
+async def get_sponsor(sponsor_id: int):
+    async with pool.acquire() as conn:
+        return await conn.fetchrow("SELECT * FROM sponsors WHERE id=$1", sponsor_id)
+
+
+async def set_sponsor_active(sponsor_id: int, active: bool):
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE sponsors SET active=$2 WHERE id=$1", sponsor_id, active
+        )
 
 
 # ---------------- NFT ----------------
@@ -341,6 +436,70 @@ async def set_moderation_status(item_id: int, status: str, decided_by: int | Non
         )
 
 
+async def claim_moderation_item(item_id: int, status: str, decided_by: int | None) -> bool:
+    """Атомарно забирает заявку в работу: меняет статус только если она ещё pending.
+    Возвращает True, если именно этот вызов вынес решение (защита от гонки кнопки и таймера)."""
+    async with pool.acquire() as conn:
+        val = await conn.fetchval(
+            """UPDATE moderation_queue SET status=$1, decided_by=$2, decided_at=now()
+               WHERE id=$3 AND status='pending' RETURNING 1""",
+            status, decided_by, item_id,
+        )
+        return val is not None
+
+
+async def list_pending_moderation():
+    async with pool.acquire() as conn:
+        return await conn.fetch("SELECT * FROM moderation_queue WHERE status='pending'")
+
+
+# ---------------- АНТИФРОД: УНИКАЛЬНОСТЬ СКРИНШОТОВ ----------------
+
+async def claim_screenshot(file_unique_id: str, user_id: int, step: int) -> bool:
+    """Пытается «застолбить» скриншот за пользователем.
+    False — этот скриншот уже сдавался (повторно или другим пользователем)."""
+    async with pool.acquire() as conn:
+        val = await conn.fetchval(
+            """INSERT INTO used_screenshots (file_unique_id, user_id, step)
+               VALUES ($1, $2, $3) ON CONFLICT (file_unique_id) DO NOTHING RETURNING 1""",
+            file_unique_id, user_id, step,
+        )
+        return val is not None
+
+
+async def confirm_screenshots(user_id: int):
+    """Заявка успешно ушла модераторам — скрины пользователя считаются использованными."""
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE used_screenshots SET confirmed=TRUE WHERE user_id=$1 AND confirmed=FALSE",
+            user_id,
+        )
+
+
+async def release_unconfirmed_screenshots(user_id: int):
+    """Отправка модераторам не удалась / заявка потерялась — снимаем «столбики»,
+    чтобы пользователь мог переслать те же скрины."""
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "DELETE FROM used_screenshots WHERE user_id=$1 AND confirmed=FALSE", user_id
+        )
+
+
+async def get_review_users_without_pending(statuses: list[str]):
+    """Пользователи со статусом «на проверке», для которых нет активной заявки в очереди
+    (например, бот упал между сменой статуса и созданием заявки)."""
+    async with pool.acquire() as conn:
+        return await conn.fetch(
+            """SELECT u.user_id, u.status, u.task_text FROM users u
+               WHERE u.status = ANY($1::text[])
+                 AND NOT EXISTS (
+                     SELECT 1 FROM moderation_queue m
+                     WHERE m.user_id = u.user_id AND m.status = 'pending'
+                 )""",
+            statuses,
+        )
+
+
 async def get_pending_moderation_older_than(seconds: int):
     async with pool.acquire() as conn:
         return await conn.fetch(
@@ -403,12 +562,56 @@ async def get_stats():
                    ELSE 1 END) DESC
                LIMIT 10"""
         )
+        new_today = await conn.fetchval(
+            "SELECT count(*) FROM users WHERE created_at > now() - interval '1 day'"
+        )
+        new_week = await conn.fetchval(
+            "SELECT count(*) FROM users WHERE created_at > now() - interval '7 days'"
+        )
+        by_manager = await conn.fetch(
+            """SELECT u.gift_given_by AS manager_id, m.username AS manager_username,
+                      count(*) AS cnt
+               FROM users u
+               LEFT JOIN users m ON m.user_id = u.gift_given_by
+               WHERE u.status='gift_given'
+               GROUP BY u.gift_given_by, m.username
+               ORDER BY cnt DESC"""
+        )
+
+        counts = {row["status"]: row["cnt"] for row in by_status}
+
+        def stage(*statuses: str) -> int:
+            return sum(counts.get(s, 0) for s in statuses)
+
+        funnel = [
+            ("Зарегистрировались (/start)", total),
+            ("Нажали «Начать» (бросили кубик)", stage(
+                "gift_assigned", "step1_pending_task", "step1_pending_review",
+                "step2_pending_task", "step2_pending_review", "step3_sponsors",
+                "awaiting_manager", "gift_given", "locked",
+            )),
+            ("Прошли шаг 1", stage(
+                "step2_pending_task", "step2_pending_review", "step3_sponsors",
+                "awaiting_manager", "gift_given",
+            )),
+            ("Прошли шаг 2", stage(
+                "step3_sponsors", "awaiting_manager", "gift_given",
+            )),
+            ("Прошли спонсоров (ждут менеджера)", stage(
+                "awaiting_manager", "gift_given",
+            )),
+            ("Получили подарок", stage("gift_given")),
+        ]
         return {
             "total": total,
             "by_status": by_status,
             "approved": approved,
             "rejected": rejected,
             "top": top,
+            "new_today": new_today,
+            "new_week": new_week,
+            "by_manager": by_manager,
+            "funnel": funnel,
         }
 
 

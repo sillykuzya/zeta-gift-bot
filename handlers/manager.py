@@ -24,7 +24,7 @@ router.callback_query.filter(
 async def cb_given(callback: CallbackQuery):
     """Кнопка «✅ Выдано» под уведомлением о новом получателе — основной способ отметки."""
     user_id = int(callback.data.split(":")[1])
-    ok, text = await logic.mark_gift_given(callback.bot, user_id)
+    ok, text = await logic.mark_gift_given(callback.bot, user_id, manager_id=callback.from_user.id)
     await callback.answer("Отмечено ✅" if ok else "Не вышло", show_alert=not ok)
     try:
         await callback.message.edit_text(text, parse_mode="HTML")
@@ -55,7 +55,7 @@ async def _handle_identifier(message: Message, identifier: str):
     if user_id is None:
         await message.answer(replies.GIVEN_NOT_FOUND)
         return
-    ok, text = await logic.mark_gift_given(message.bot, user_id)
+    ok, text = await logic.mark_gift_given(message.bot, user_id, manager_id=message.from_user.id)
     await message.answer(text, parse_mode="HTML")
 
 

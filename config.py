@@ -36,6 +36,7 @@ GIFT_PRICE_STARS = 50
 
 # Статусы пользователя (хранятся в users.status)
 STATUS_NEW = "new"                        # ещё не жал «Начать»
+STATUS_ROLLING = "rolling"                 # кубик уже бросается (защита от двойного клика)
 STATUS_GIFT_ASSIGNED = "gift_assigned"     # кубик брошен, подарок определён, но задания не начаты
 STATUS_STEP1_TASK = "step1_pending_task"
 STATUS_STEP1_REVIEW = "step1_pending_review"

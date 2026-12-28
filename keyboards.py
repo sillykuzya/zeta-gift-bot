@@ -1,4 +1,4 @@
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 
@@ -49,6 +49,7 @@ def admin_main_kb() -> InlineKeyboardMarkup:
     kb.button(text="🎁 NFT-подарки", callback_data="adm:nft")
     kb.button(text="👮 Модераторы", callback_data="adm:mods")
     kb.button(text="📊 Статистика", callback_data="adm:stats")
+    kb.button(text="🧾 Очередь модерации", callback_data="adm:queue")
     kb.button(text="✉️ Рассылка", callback_data="adm:broadcast")
     kb.button(text="🚫 Бан-лист", callback_data="adm:bans")
     kb.button(text="📝 Тексты заданий", callback_data="adm:texts")
@@ -66,9 +67,11 @@ def sponsors_menu_kb() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text="➕ Добавить", callback_data="adm:sponsors:add")
     kb.button(text="➖ Удалить", callback_data="adm:sponsors:del")
+    kb.button(text="🔁 Вкл/выкл", callback_data="adm:sponsors:toggle")
+    kb.button(text="🧪 Проверить каналы", callback_data="adm:sponsors:test")
     kb.button(text="📋 Список", callback_data="adm:sponsors:list")
     kb.button(text="⬅️ Назад", callback_data="adm:main")
-    kb.adjust(2, 1)
+    kb.adjust(2, 2, 1, 1)
     return kb.as_markup()
 
 
@@ -76,6 +79,16 @@ def sponsors_delete_kb(sponsors) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     for s in sponsors:
         kb.button(text=f"❌ {s['name']}", callback_data=f"adm:sponsors:del:{s['id']}")
+    kb.button(text="⬅️ Назад", callback_data="adm:sponsors")
+    kb.adjust(1)
+    return kb.as_markup()
+
+
+def sponsors_toggle_kb(sponsors) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    for s in sponsors:
+        mark = "✅" if s["active"] else "⛔"
+        kb.button(text=f"{mark} {s['name']}", callback_data=f"adm:sponsors:toggle:{s['id']}")
     kb.button(text="⬅️ Назад", callback_data="adm:sponsors")
     kb.adjust(1)
     return kb.as_markup()

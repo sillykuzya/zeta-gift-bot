@@ -1,4 +1,7 @@
 import asyncio
+import json
+from datetime import datetime, timezone
+from html import escape
 
 from aiogram import Router, F
 from aiogram.filters import Command
@@ -8,6 +11,7 @@ from aiogram.types import Message, CallbackQuery
 import config
 import db
 import keyboards
+import logic
 from states import SponsorStates, NFTStates, ModeratorStates, BroadcastStates, BanStates, TaskTextStates
 
 router = Router(name="admin")
@@ -52,9 +56,74 @@ async def cb_sponsors_list(callback: CallbackQuery):
     if not sponsors:
         text = "Список спонсоров пуст."
     else:
-        text = "\n".join(f"• {s['name']} — {s['url']} (chat_ref: {s['chat_ref']})" for s in sponsors)
-    await callback.message.edit_text(text, reply_markup=keyboards.back_kb("adm:sponsors"))
+        lines = []
+        for s in sponsors:
+            mark = "✅" if s["active"] else "⛔"
+            name = escape(s["name"])
+            url = escape(s["url"])
+            chat_ref = escape(str(s["chat_ref"]))
+            lines.append(f"{mark} • {name} — {url} (chat_ref: {chat_ref})")
+        text = "\n".join(lines)
+    await callback.message.edit_text(text, reply_markup=keyboards.back_kb("adm:sponsors"), parse_mode="HTML")
     await callback.answer()
+
+
+@router.callback_query(F.data == "adm:sponsors:toggle")
+async def cb_sponsors_toggle_menu(callback: CallbackQuery):
+    sponsors = await db.list_sponsors(active_only=False)
+    if not sponsors:
+        await callback.answer("Список пуст.", show_alert=True)
+        return
+    await callback.message.edit_text(
+        "Нажми на спонсора, чтобы включить/выключить его:",
+        reply_markup=keyboards.sponsors_toggle_kb(sponsors),
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("adm:sponsors:toggle:"))
+async def cb_sponsors_toggle(callback: CallbackQuery):
+    sponsor_id = int(callback.data.split(":")[-1])
+    sponsor = await db.get_sponsor(sponsor_id)
+    if sponsor is None:
+        await callback.answer("Спонсор не найден.", show_alert=True)
+        return
+    new_active = not sponsor["active"]
+    await db.set_sponsor_active(sponsor_id, new_active)
+    await callback.answer("Включён ✅" if new_active else "Выключен ⛔")
+    sponsors = await db.list_sponsors(active_only=False)
+    await callback.message.edit_text(
+        "Нажми на спонсора, чтобы включить/выключить его:",
+        reply_markup=keyboards.sponsors_toggle_kb(sponsors),
+    )
+
+
+@router.callback_query(F.data == "adm:sponsors:test")
+async def cb_sponsors_test(callback: CallbackQuery):
+    """Проверяет, что бот видит канал и является в нём администратором."""
+    await callback.answer("Проверяю…")
+    sponsors = await db.list_sponsors(active_only=False)
+    if not sponsors:
+        await callback.message.edit_text("Список спонсоров пуст.", reply_markup=keyboards.back_kb("adm:sponsors"))
+        return
+    lines = []
+    for s in sponsors:
+        name = escape(s["name"])
+        try:
+            chat = await callback.bot.get_chat(s["chat_ref"])
+            member = await callback.bot.get_chat_member(s["chat_ref"], callback.bot.id)
+            status = member.status
+            if status in ("administrator", "creator"):
+                lines.append(f"✅ {name} — бот админ (chat_id: {chat.id})")
+            else:
+                lines.append(f"⚠️ {name} — бот не админ (статус: {status}), проверка подписки может не работать")
+        except Exception as e:
+            lines.append(f"❌ {name} — ошибка: {escape(type(e).__name__)}: {escape(str(e))[:200]}")
+    await callback.message.edit_text(
+        "🧪 <b>Проверка каналов спонсоров</b>\n\n" + "\n".join(lines),
+        reply_markup=keyboards.back_kb("adm:sponsors"),
+        parse_mode="HTML",
+    )
 
 
 @router.callback_query(F.data == "adm:sponsors:add")
@@ -125,8 +194,10 @@ async def cb_nft_list(callback: CallbackQuery):
     if not items:
         text = "NFT ещё не добавлены."
     else:
-        text = "\n".join(f"{n['number']}. {n['name']} — {n['description']}" for n in items)
-    await callback.message.edit_text(text, reply_markup=keyboards.back_kb("adm:nft"))
+        text = "\n".join(
+            f"{n['number']}. {escape(n['name'])} — {escape(n['description'])}" for n in items
+        )
+    await callback.message.edit_text(text, reply_markup=keyboards.back_kb("adm:nft"), parse_mode="HTML")
     await callback.answer()
 
 
@@ -239,18 +310,71 @@ async def cb_mods_del_confirm(callback: CallbackQuery):
 @router.callback_query(F.data == "adm:stats")
 async def cb_stats(callback: CallbackQuery):
     s = await db.get_stats()
-    lines = [f"👥 Всего пользователей: <b>{s['total']}</b>", "", "По этапам:"]
+    lines = [
+        f"👥 Всего пользователей: <b>{s['total']}</b>",
+        f"🆕 За сегодня: {s['new_today']} · за неделю: {s['new_week']}",
+        "",
+        "📈 <b>Воронка:</b>",
+    ]
+    total = s["total"] or 1
+    for label, cnt in s["funnel"]:
+        pct = round(cnt / total * 100) if s["total"] else 0
+        lines.append(f"• {escape(label)}: <b>{cnt}</b> ({pct}%)")
+
+    lines.append("")
+    lines.append("📌 По статусам:")
     for row in s["by_status"]:
-        lines.append(f"• {row['status']}: {row['cnt']}")
+        lines.append(f"• {escape(str(row['status']))}: {row['cnt']}")
+
     lines.append("")
     lines.append(f"✅ Одобрено модерацией: {s['approved']}")
     lines.append(f"❌ Отклонено модерацией: {s['rejected']}")
+
+    lines.append("")
+    lines.append("🎁 <b>Выдача подарков менеджерами:</b>")
+    if s["by_manager"]:
+        for m in s["by_manager"]:
+            if m["manager_id"] is None:
+                who = "авто/неизвестно"
+            else:
+                who = logic.user_mention(m["manager_id"], m["manager_username"])
+            lines.append(f"• {who} — {m['cnt']}")
+    else:
+        lines.append("• пока никто не выдавал")
+
     lines.append("")
     lines.append("🏆 Топ активных:")
     for u in s["top"]:
-        uname = f"@{u['username']}" if u["username"] else str(u["user_id"])
+        uname = f"@{escape(u['username'])}" if u["username"] else str(u["user_id"])
         lines.append(f"• {uname} — {u['status']}")
     await callback.message.edit_text("\n".join(lines), reply_markup=keyboards.back_kb("adm:main"), parse_mode="HTML")
+    await callback.answer()
+
+
+# ==================== ОЧЕРЕДЬ МОДЕРАЦИИ ====================
+
+@router.callback_query(F.data == "adm:queue")
+async def cb_queue(callback: CallbackQuery):
+    pending = await db.list_pending_moderation()
+    if not pending:
+        text = "🧾 Очередь модерации пуста."
+    else:
+        now = datetime.now(timezone.utc)
+        lines = [f"🧾 <b>На модерации: {len(pending)}</b>", ""]
+        for item in pending[:30]:
+            user = await db.get_user(item["user_id"])
+            mention = logic.user_mention(item["user_id"], user["username"] if user else None)
+            elapsed = int((now - item["created_at"]).total_seconds())
+            left = max(0, config.MODERATION_TIMEOUT - elapsed)
+            photos_count = len(json.loads(item["photos"])) if item["photos"] else 0
+            lines.append(
+                f"• #{item['id']} — {mention}, шаг {item['step']}, "
+                f"фото: {photos_count}, автоодобрение через {left} сек"
+            )
+        if len(pending) > 30:
+            lines.append(f"\n…и ещё {len(pending) - 30}")
+        text = "\n".join(lines)
+    await callback.message.edit_text(text, reply_markup=keyboards.back_kb("adm:main"), parse_mode="HTML")
     await callback.answer()
 
 
@@ -265,6 +389,9 @@ async def cb_broadcast_start(callback: CallbackQuery, state: FSMContext):
 
 @router.message(BroadcastStates.waiting_text)
 async def broadcast_text_input(message: Message, state: FSMContext):
+    if not message.text:
+        await message.answer("Пришли текст рассылки обычным сообщением (без фото/файлов):")
+        return
     await state.update_data(text=message.html_text)
     await state.set_state(BroadcastStates.waiting_confirm)
     await message.answer("Кому отправить?", reply_markup=keyboards.broadcast_filter_kb())
@@ -274,23 +401,36 @@ async def broadcast_text_input(message: Message, state: FSMContext):
 async def broadcast_send(callback: CallbackQuery, state: FSMContext):
     filter_value = callback.data.split(":")[-1]
     data = await state.get_data()
-    text = data["text"]
+    text = data.get("text", "")
     await state.clear()
+    if not text:
+        await callback.answer("Текст рассылки потерян, начни заново.", show_alert=True)
+        return
 
     status_filter = None if filter_value == "all" else filter_value
     user_ids = await db.all_user_ids(status_filter)
-    await callback.message.edit_text(f"🚀 Рассылка запущена, получателей: {len(user_ids)}")
+    total = len(user_ids)
+    await callback.message.edit_text(f"🚀 Рассылка запущена, получателей: {total}")
     await callback.answer()
 
     sent, failed = 0, 0
-    for uid in user_ids:
-        try:
-            await callback.bot.send_message(uid, text, parse_mode="HTML")
+    for i, uid in enumerate(user_ids, start=1):
+        msg = await logic.send_message_safe(callback.bot, uid, text, parse_mode="HTML")
+        if msg is not None:
             sent += 1
-        except Exception:
+        else:
             failed += 1
         await asyncio.sleep(0.05)  # анти-флуд
-    await callback.message.answer(f"✅ Рассылка завершена. Успешно: {sent}, ошибок: {failed}")
+        if i % 25 == 0 and i < total:
+            try:
+                await callback.message.edit_text(
+                    f"🚀 Рассылка: {i}/{total} · ✅ {sent} · ❌ {failed}"
+                )
+            except Exception:
+                pass
+    await callback.message.edit_text(
+        f"✅ Рассылка завершена. Успешно: {sent}, ошибок: {failed} из {total}"
+    )
 
 
 # ==================== БАН-ЛИСТ ====================
@@ -304,8 +444,11 @@ async def cb_bans_menu(callback: CallbackQuery):
 @router.callback_query(F.data == "adm:bans:list")
 async def cb_bans_list(callback: CallbackQuery):
     bans = await db.list_bans()
-    text = "\n".join(f"• {b['user_id']} — {b['reason'] or 'без причины'}" for b in bans) if bans else "Бан-лист пуст."
-    await callback.message.edit_text(text, reply_markup=keyboards.back_kb("adm:bans"))
+    text = (
+        "\n".join(f"• {b['user_id']} — {escape(b['reason']) if b['reason'] else 'без причины'}" for b in bans)
+        if bans else "Бан-лист пуст."
+    )
+    await callback.message.edit_text(text, reply_markup=keyboards.back_kb("adm:bans"), parse_mode="HTML")
     await callback.answer()
 
 
