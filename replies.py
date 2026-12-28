@@ -29,13 +29,11 @@ LOCKED_STATUS = (
 )
 
 WELCOME = (
-    "🎁 <b>ZETA GIFT</b>\n"
-    "<i>Премиальный розыгрыш NFT-подарков</i>\n"
+    "🎁 <b>ZETA GIFT</b> · <i>розыгрыш NFT-подарков</i>\n"
     f"{DIVIDER}\n"
-    "<blockquote>🎲 Один бросок кубика — и ты узнаёшь, какой NFT-подарок твой.\n"
-    "⚡ Три простых шага · без вложений</blockquote>\n"
-    "<b>6 коллекционных карточек</b> уже ждут.\n"
-    "Жми <b>«НАЧАТЬ»</b> — узнай, что выпадет 👇"
+    "<b>Брось кубик и получи подарок</b> 👇🎁\n"
+    "<blockquote>1–6 — у каждой грани кубика своя NFT-карточка.\n"
+    "Выполни 3 простых шага и забери её.</blockquote>"
 )
 
 GIFT_ASSIGNED_REMINDER = (
@@ -332,23 +330,38 @@ ALL_CHECKS_PASSED = (
 )
 
 
-def gift_assigned(name: str, description: str) -> str:
+def gift_assigned(name: str, description: str, number: int | None = None) -> str:
+    title = f"<b>{escape(name)}</b>" if number is None else f"<b>{escape(name)} #{number}</b>"
     return (
-        "🎁 <b>ТВОЙ ПОДАРОК ОПРЕДЕЛЁН</b>\n"
-        f"{DIVIDER}\n"
-        f"👑 <b>{escape(name)}</b>\n"
-        f"<blockquote>{escape(description)}</blockquote>\n"
-        "💎 Чтобы забрать его, нужно выполнить 3 простых шага.\n"
+        "✅ <b>Успешно, вы успели!</b>\n"
+        "Вам выпал подарок\n\n"
+        "<blockquote>🎁 <b>ZETA GIFT</b>\n"
+        f"{title}\n"
+        f"{escape(description)}</blockquote>\n\n"
+        "💎 Осталось выполнить 3 простых шага.\n"
         "Жми <b>«ПОЕХАЛИ»</b> 👇"
     )
 
 
 def gift_assigned_fallback(value: int) -> str:
     return (
-        f"🎁 <b>ТЕБЕ ВЫПАЛО ЧИСЛО {value}</b>\n"
-        f"{DIVIDER}\n"
-        "Чтобы забрать подарок, нужно выполнить 3 простых шага.\n"
+        "✅ <b>Успешно, вы успели!</b>\n"
+        "Вам выпал подарок\n\n"
+        f"<blockquote>🎁 <b>ZETA GIFT</b>\n<b>Подарок #{value}</b></blockquote>\n\n"
+        "💎 Осталось выполнить 3 простых шага.\n"
         "Жми <b>«ПОЕХАЛИ»</b> 👇"
+    )
+
+
+def reviews_card(total: int, given: int) -> str:
+    return (
+        "⭐ <b>ОТЗЫВЫ УЧАСТНИКОВ</b>\n"
+        f"{DIVIDER}\n"
+        f"👥 Участников: <b>{total}</b>\n"
+        f"🎁 Подарков выдано: <b>{given}</b>\n\n"
+        "<blockquote>Здесь совсем скоро появятся отзывы первых победителей.\n"
+        "Забери свой подарок и напиши свой отзыв!</blockquote>\n"
+        "Жми <b>«🎲 БРОСИТЬ КУБИК»</b> 👇"
     )
 
 

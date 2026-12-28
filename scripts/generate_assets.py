@@ -1,5 +1,5 @@
 """
-Генератор премиальных ассетов ZETA GIFT (баннер + 6 карточек NFT-подарков).
+Генератор премиальных ассетов ZETA GIFT (экран выбора подарка с кубиками + 6 карточек NFT-подарков).
 
 Запуск (нужен Pillow):
     pip install pillow
@@ -939,10 +939,139 @@ def make_welcome(out: Path):
     print("saved", out, out.stat().st_size // 1024, "KB")
 
 
+
+# ---------------------------------------------------------------- экран выбора подарка (сетка 2×3 с кубиками)
+
+DICE_PIPS = {
+    1: [(0.50, 0.50)],
+    2: [(0.27, 0.27), (0.73, 0.73)],
+    3: [(0.27, 0.27), (0.50, 0.50), (0.73, 0.73)],
+    4: [(0.27, 0.27), (0.73, 0.27), (0.27, 0.73), (0.73, 0.73)],
+    5: [(0.27, 0.27), (0.73, 0.27), (0.50, 0.50), (0.27, 0.73), (0.73, 0.73)],
+    6: [(0.27, 0.25), (0.73, 0.25), (0.27, 0.50), (0.73, 0.50), (0.27, 0.75), (0.73, 0.75)],
+}
+
+
+def draw_dice_face(img: Image.Image, cx: int, cy: int, size: int, number: int):
+    """Белый игральный кубик с точками (1–6) по центру (cx, cy)."""
+    x0, y0 = cx - size // 2, cy - size // 2
+    x1, y1 = x0 + size, y0 + size
+    # тень + свечение
+    img = add_ellipse_glow(img, (x0 - 10 * S, y0 + 4 * S, x1 + 10 * S, y1 + 20 * S), rgb("#000000"), 130, 10 * S)
+    img = gradient_rrect(img, (x0, y0, x1, y1), int(size * 0.20), rgb("#ffffff"), rgb("#ddd4f5"),
+                         outline=rgb("#17102a"), width=max(3, int(size * 0.065)))
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    # верхний блик
+    d.rounded_rectangle((x0 + size * 0.16, y0 + size * 0.10, x1 - size * 0.16, y0 + size * 0.22),
+                        radius=int(size * 0.05), fill=rgba(rgb("#ffffff"), 170))
+    r = size * 0.085
+    for px, py in DICE_PIPS[number]:
+        cxp = x0 + size * px
+        cyp = y0 + size * py
+        d.ellipse((cxp - r, cyp - r, cxp + r, cyp + r), fill=rgb("#17102a"))
+        d.ellipse((cxp - r * 0.45, cyp - r * 0.55, cxp - r * 0.02, cyp - r * 0.12), fill=rgba(rgb("#5b4b8a"), 190))
+    return Image.alpha_composite(img, layer)
+
+
+def make_board(out: Path):
+    """Стартовый экран: 6 подарков сеткой 2×3, под каждым — кубик с его номером."""
+    BW, BH = 1280, 960
+    W, H = BW * S, BH * S
+    img = vertical_gradient((W, H), rgb("#07060f"), rgb("#130a27"))
+    img = add_glow(img, (W * 0.5, H * 0.52), W * 0.42, rgb("#7c3aed"), 120, W * 0.16)
+    img = add_glow(img, (W * 0.08, H * 0.05), W * 0.22, rgb("#f59e0b"), 60, W * 0.11)
+    img = add_glow(img, (W * 0.92, H * 0.95), W * 0.24, rgb("#22d3ee"), 55, W * 0.12)
+    img = add_grid(img, 64 * S, rgb("#8b5cf6"), alpha=14, width=1 * S)
+    img = add_particles(img, 110, [rgb("#ffe9a8"), rgb("#c4b5fd"), rgb("#7dd3fc"), (255, 255, 255)], seed=77,
+                        max_r=4 * S, avoid=[(0, 0, W, 155 * S)])
+    # рамка
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    m = 22 * S
+    d.rounded_rectangle((m, m, W - m, H - m), radius=26 * S, outline=rgba(rgb("#f5c35a"), 90), width=2 * S)
+    m2 = 34 * S
+    d.rounded_rectangle((m2, m2, W - m2, H - m2), radius=18 * S, outline=rgba(rgb("#c4b5fd"), 45), width=1 * S)
+    L = 40 * S
+    for cx, cy, dx, dy in [(m2, m2, 1, 1), (W - m2, m2, -1, 1), (m2, H - m2, 1, -1), (W - m2, H - m2, -1, -1)]:
+        d.line([(cx, cy + dy * L), (cx, cy), (cx + dx * L, cy)], fill=rgba(rgb("#ffe9a8"), 220), width=3 * S, joint="curve")
+    img = Image.alpha_composite(img, layer)
+
+    # шапка
+    f_title = font(FONT_BOLD, 58 * S)
+    title_mask = tracked_mask(W, H, (W / 2, 38 * S), "ZETA GIFT", f_title, 7 * S)
+    shadow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    shadow.paste(Image.new("RGBA", (W, H), (0, 0, 0, 180)), (0, 0), title_mask)
+    img = Image.alpha_composite(img, shadow.filter(ImageFilter.GaussianBlur(8 * S)))
+    img = paste_gradient_mask(img, title_mask, rgb("#ffffff"), rgb("#f6c453"), glow_color=rgb("#f59e0b"), glow_radius=20 * S)
+    f_sub = font(FONT_MED, 19 * S)
+    sub_mask = tracked_mask(W, H, (W / 2, 112 * S), "БРОСЬ КУБИК · ВЫБЕРИ СВОЙ ПОДАРОК", f_sub, 4 * S)
+    img = paste_gradient_mask(img, sub_mask, rgb("#ffe9a8"), rgb("#c4b5fd"))
+    # линии по бокам подзаголовка
+    d = ImageDraw.Draw(img)
+    d.line([(90 * S, 124 * S), (360 * S, 124 * S)], fill=rgba(rgb("#f5c35a"), 130), width=2 * S)
+    d.line([(920 * S, 124 * S), (1190 * S, 124 * S)], fill=rgba(rgb("#f5c35a"), 130), width=2 * S)
+
+    # плитки 2×3
+    tile_w, tile_h, gap_x, gap_y = 384, 368, 22, 18
+    left = (BW - (3 * tile_w + 2 * gap_x)) // 2
+    top = 156
+    thumb = 204  # размер превью карточки
+    for n in range(1, 7):
+        st = GIFT_STYLES[n]
+        col_i = (n - 1) % 3
+        row_i = (n - 1) // 3
+        x = left + col_i * (tile_w + gap_x)
+        y = top + row_i * (tile_h + gap_y)
+        cx = x + tile_w // 2
+        # свечение под плиткой
+        img = add_ellipse_glow(img, ((x + 40) * S, (y + 50) * S, (x + tile_w - 40) * S, (y + tile_h - 40) * S),
+                               st["glow"], 42, 42 * S)
+        # фон плитки
+        tile_top = mix(rgb("#1b1233"), st["bg_bot"], 0.45)
+        tile_bot = rgb("#0c0918")
+        img = gradient_rrect(img, (x * S, y * S, (x + tile_w) * S, (y + tile_h) * S), 28 * S,
+                             tile_top, tile_bot, outline=st["glow"], width=2 * S)
+        layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        dl = ImageDraw.Draw(layer)
+        dl.rounded_rectangle(((x + 8) * S, (y + 8) * S, (x + tile_w - 8) * S, (y + tile_h - 8) * S),
+                             radius=22 * S, outline=rgba(st["c1"], 70), width=1 * S)
+        img = Image.alpha_composite(img, layer)
+        # превью карточки подарка
+        card = Image.open(ASSETS / f"gift_{n}.png").convert("RGBA").resize((thumb * S, thumb * S), Image.Resampling.LANCZOS)
+        cmask = Image.new("L", (thumb * S, thumb * S), 0)
+        ImageDraw.Draw(cmask).rounded_rectangle((0, 0, thumb * S - 1, thumb * S - 1), radius=22 * S, fill=255)
+        card.putalpha(cmask)
+        tx = (cx - thumb // 2) * S
+        ty = (y + 14) * S
+        # тень под картинкой
+        sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        sh.paste(Image.new("RGBA", card.size, rgba(rgb("#000000"), 190)), (tx, ty + 8 * S), cmask)
+        img = Image.alpha_composite(img, sh.filter(ImageFilter.GaussianBlur(9 * S)))
+        img.alpha_composite(card, (tx, ty))
+        # рамка превью
+        fr = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        ImageDraw.Draw(fr).rounded_rectangle((tx, ty, tx + thumb * S - 1, ty + thumb * S - 1),
+                                             radius=22 * S, outline=rgba(st["c1"], 200), width=2 * S)
+        img = Image.alpha_composite(img, fr)
+        # кубик с номером подарка
+        img = draw_dice_face(img, cx * S, (y + 272) * S, 74 * S, n)
+        # название подарка
+        f_name = font(FONT_BOLD, 19 * S)
+        name_mask = tracked_mask(W, H, (cx * S, (y + 319) * S), st["title"], f_name, 1.6 * S)
+        img = paste_gradient_mask(img, name_mask, st["c1"], (255, 255, 255))
+
+    # лёгкая виньетка
+    img = add_ellipse_glow(img, (-W * 0.2, -H * 0.3, W * 0.35, H * 0.35), rgb("#000000"), 70, W * 0.12)
+    img = img.resize((BW, BH), Image.Resampling.LANCZOS).convert("RGB")
+    img.save(out, "PNG", optimize=True)
+    print("saved", out, out.stat().st_size // 1024, "KB")
+
+
 def main():
-    make_welcome(ASSETS / "welcome.png")
     for n in range(1, 7):
         make_gift(n, ASSETS / f"gift_{n}.png")
+    make_board(ASSETS / "welcome.png")
 
 
 if __name__ == "__main__":

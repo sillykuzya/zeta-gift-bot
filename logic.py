@@ -96,24 +96,24 @@ async def assign_gift(bot: Bot, user_id: int, chat_id: int):
     kb = keyboards.continue_kb()
 
     if nft:
-        text = replies.gift_assigned(nft["name"], nft["description"])
-        if nft["image_url"]:
-            try:
-                await bot.send_photo(
-                    chat_id, nft["image_url"], caption=text, parse_mode="HTML", reply_markup=kb,
-                )
-                return
-            except TelegramRetryAfter as e:
-                await asyncio.sleep(e.retry_after + 1)
+        # Сначала карточка-текст с кнопкой «ПОЕХАЛИ», затем сама NFT-картинка:
+        # после нажатия кнопки текст удаляется, а карточка-трофей остаётся в чате.
+        text = replies.gift_assigned(nft["name"], nft["description"], number=value)
+        sent = await send_message_safe(bot, chat_id, text, parse_mode="HTML", reply_markup=kb)
+        if sent is not None and nft["image_url"]:
+            for attempt in range(2):
                 try:
-                    await bot.send_photo(chat_id, nft["image_url"], caption=text, parse_mode="HTML", reply_markup=kb)
-                    return
+                    await bot.send_photo(chat_id, nft["image_url"])
+                    break
+                except TelegramRetryAfter as e:
+                    if attempt == 0:
+                        await asyncio.sleep(e.retry_after + 1)
+                        continue
+                    log.warning("Флуд-контроль при отправке карточки подарка №%s: %s", value, e)
                 except Exception:
-                    log.warning("Не удалось отправить карточку подарка №%s — отправляю текстом", value, exc_info=True)
-            except Exception:
-                # например, битый file_id/ссылка в админке — не роняем бросок кубика
-                log.warning("Не удалось отправить карточку подарка №%s — отправляю текстом", value, exc_info=True)
-        await send_message_safe(bot, chat_id, text, parse_mode="HTML", reply_markup=kb)
+                    # например, битый file_id/ссылка в админке — не роняем бросок кубика
+                    log.warning("Не удалось отправить карточку подарка №%s", value, exc_info=True)
+                    break
     else:
         await send_message_safe(bot, chat_id, replies.gift_assigned_fallback(value), reply_markup=kb)
 

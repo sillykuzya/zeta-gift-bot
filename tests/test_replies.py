@@ -62,8 +62,21 @@ class TestPremiumStyle(unittest.TestCase):
         # подпись к фото в Telegram — не длиннее 1024 символов
         self.assertLessEqual(len(replies.WELCOME), 1024)
         self.assertIn("ZETA GIFT", replies.WELCOME)
+        self.assertIn("Брось кубик и получи подарок", replies.WELCOME)
         self.assertIn("<blockquote>", replies.WELCOME)
         self.assertIn(replies.DIVIDER, replies.WELCOME)
+
+    def test_gift_assigned_shows_number(self):
+        text = replies.gift_assigned("Golden Ticket", "Описание", number=1)
+        self.assertIn("Успешно, вы успели", text)
+        self.assertIn("Golden Ticket #1", text)
+        self.assertIn("Вам выпал подарок", text)
+
+    def test_reviews_card_shows_counts(self):
+        text = replies.reviews_card(total=42, given=7)
+        self.assertIn("42", text)
+        self.assertIn("7", text)
+        self.assertIn("ОТЗЫВЫ", text)
 
     def test_key_texts_use_card_style(self):
         texts = [
@@ -71,7 +84,7 @@ class TestPremiumStyle(unittest.TestCase):
             replies.step2_task("x"),
             replies.STEP3_SPONSORS,
             replies.ALL_CHECKS_PASSED,
-            replies.gift_assigned("Gift", "Desc"),
+            replies.GIFT_ASSIGNED_REMINDER,
             replies.manager_notify("@user", 1),
             replies.manager_instructions(50),
             replies.rejected_retry(2),

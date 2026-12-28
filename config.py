@@ -32,6 +32,10 @@ ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 # assets/welcome.png; если и его нет — приветствие отправится обычным текстом.
 WELCOME_IMAGE = os.getenv("WELCOME_IMAGE", "").strip()
 
+# Ссылка на отзывы (канал/пост в Telegram). Если пусто — кнопка «Посмотреть отзывы»
+# показывает внутри бота карточку с цифрами и приглашением забрать подарок.
+REVIEWS_URL = os.getenv("REVIEWS_URL", "").strip()
+
 # --- Тайминги (секунды) ---
 STEP1_TIMEOUT = 5 * 60
 STEP2_TIMEOUT = 20 * 60

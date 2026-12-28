@@ -123,6 +123,20 @@ async def cmd_start(message: Message):
         await message.answer(replies.GIFT_ALREADY_GIVEN)
 
 
+@router.callback_query(F.data == "show_reviews")
+async def cb_show_reviews(callback: CallbackQuery):
+    """Кнопка «Посмотреть отзывы», когда внешняя ссылка REVIEWS_URL не задана:
+    показываем карточку с реальными цифрами и приглашением забрать подарок."""
+    await callback.answer()
+    stats = await db.get_stats()
+    given = next((cnt for label, cnt in stats["funnel"] if label == "Получили подарок"), 0)
+    await callback.message.answer(
+        replies.reviews_card(stats["total"], given),
+        parse_mode="HTML",
+        reply_markup=keyboards.roll_kb(),
+    )
+
+
 @router.callback_query(F.data == "start_game")
 async def cb_start_game(callback: CallbackQuery):
     user_id = callback.from_user.id

@@ -1,10 +1,23 @@
 from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
+import config
+
 
 def start_kb() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    kb.button(text="🚀 НАЧАТЬ", callback_data="start_game")
+    kb.button(text="🎲 БРОСИТЬ КУБИК", callback_data="start_game")
+    if config.REVIEWS_URL:
+        kb.button(text="🔍 ПОСМОТРЕТЬ ОТЗЫВЫ", url=config.REVIEWS_URL)
+    else:
+        kb.button(text="🔍 ПОСМОТРЕТЬ ОТЗЫВЫ", callback_data="show_reviews")
+    kb.adjust(1)
+    return kb.as_markup()
+
+
+def roll_kb() -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text="🎲 БРОСИТЬ КУБИК", callback_data="start_game")
     return kb.as_markup()
 
 
