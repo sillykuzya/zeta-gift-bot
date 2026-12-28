@@ -174,11 +174,17 @@ async def set_status(user_id: int, status: str):
         await conn.execute("UPDATE users SET status=$1 WHERE user_id=$2", status, user_id)
 
 
-async def update_username(user_id: int, username: str | None):
-    """Обновляет @username, если пользователь сменил его после /start."""
+async def touch_user_and_check_banned(user_id: int, username: str | None) -> bool:
+    """Одним запросом обновляет @username (если изменился) и проверяет бан.
+    Middleware вызывается на каждый апдейт (в альбоме — на каждое фото),
+    поэтому один roundtrip к БД вместо двух заметно ускоряет приём альбомов."""
     async with pool.acquire() as conn:
-        await conn.execute(
-            "UPDATE users SET username=$2 WHERE user_id=$1 AND username IS DISTINCT FROM $2",
+        return await conn.fetchval(
+            """WITH updated AS (
+                   UPDATE users SET username=$2
+                   WHERE user_id=$1 AND username IS DISTINCT FROM $2
+               )
+               SELECT EXISTS(SELECT 1 FROM bans WHERE user_id=$1)""",
             user_id, username,
         )
 
@@ -210,17 +216,20 @@ async def set_task(user_id: int, status: str, task_text: str):
         )
 
 
-async def append_task_photo(user_id: int, file_id: str) -> int:
-    """Добавляет file_id в task_photos, возвращает новое количество фото."""
+async def append_task_photos(user_id: int, file_ids: list[str]) -> int:
+    """Атомарно добавляет file_id в task_photos (одним UPDATE), возвращает новое количество фото."""
     async with pool.acquire() as conn:
-        row = await conn.fetchrow("SELECT task_photos FROM users WHERE user_id=$1", user_id)
-        photos = json.loads(row["task_photos"]) if row["task_photos"] else []
-        photos.append(file_id)
-        await conn.execute(
-            "UPDATE users SET task_photos=$1 WHERE user_id=$2",
-            json.dumps(photos), user_id,
+        val = await conn.fetchval(
+            """UPDATE users SET task_photos = task_photos || $2::jsonb
+               WHERE user_id=$1 RETURNING jsonb_array_length(task_photos)""",
+            user_id, json.dumps(file_ids),
         )
-        return len(photos)
+        return val or 0
+
+
+async def append_task_photo(user_id: int, file_id: str) -> int:
+    """Добавляет один file_id в task_photos, возвращает новое количество фото."""
+    return await append_task_photos(user_id, [file_id])
 
 
 async def get_task_photos(user_id: int) -> list[str]:
@@ -465,6 +474,22 @@ async def claim_screenshot(file_unique_id: str, user_id: int, step: int) -> bool
             file_unique_id, user_id, step,
         )
         return val is not None
+
+
+async def claim_screenshots_batch(file_unique_ids: list[str], user_id: int, step: int) -> set[str]:
+    """Пакетно «столбит» скриншоты за пользователем одним запросом.
+    Возвращает множество тех file_unique_id, которые приняты впервые (не дубликаты)."""
+    if not file_unique_ids:
+        return set()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """INSERT INTO used_screenshots (file_unique_id, user_id, step)
+               SELECT * FROM unnest($1::text[], $2::bigint[], $3::int[])
+               ON CONFLICT (file_unique_id) DO NOTHING
+               RETURNING file_unique_id""",
+            file_unique_ids, [user_id] * len(file_unique_ids), [step] * len(file_unique_ids),
+        )
+    return {r["file_unique_id"] for r in rows}
 
 
 async def confirm_screenshots(user_id: int):

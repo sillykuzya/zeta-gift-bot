@@ -53,16 +53,13 @@ class BanMiddleware(BaseMiddleware):
     async def __call__(self, handler, event, data):
         from_user = getattr(event, "from_user", None)
         if from_user is not None:
-            if await db.is_banned(from_user.id):
+            banned = await db.touch_user_and_check_banned(from_user.id, from_user.username)
+            if banned:
                 if isinstance(event, CallbackQuery):
                     await event.answer(replies.BANNED, show_alert=True)
                 elif isinstance(event, Message):
                     await event.answer(replies.BANNED)
                 return
-            try:
-                await db.update_username(from_user.id, from_user.username)
-            except Exception:
-                log.exception("Не удалось обновить username пользователя %s", from_user.id)
         return await handler(event, data)
 
 
@@ -193,12 +190,11 @@ async def handle_photo(message: Message):
             )
         elif user["status"] == config.STATUS_STEP2_TASK:
             if message.media_group_id:
-                # часть альбома — считаем молча, сводку пришлём одним сообщением после
-                await logic.append_step2_photo(
-                    message.bot, user_id, username, file_id,
-                    file_unique_id=file_unique_id, notify_progress=False,
+                # часть альбома — копим в памяти, обработаем весь альбом одним пакетом
+                # после короткой паузы тишины и пришлём одну сводку
+                logic.buffer_step2_album_photo(
+                    message.bot, user_id, message.media_group_id, file_id, file_unique_id=file_unique_id
                 )
-                logic.schedule_album_summary(message.bot, user_id)
             else:
                 await logic.append_step2_photo(
                     message.bot, user_id, username, file_id, file_unique_id=file_unique_id

@@ -56,6 +56,18 @@ class TestProgress(unittest.TestCase):
         self.assertIn("2/10", text)
         self.assertIn("не считается", text)
 
+    def test_step2_album_summary_full_album(self):
+        text = replies.step2_album_summary(10, 10)
+        self.assertIn("10/10", text)
+        self.assertIn("▰▰▰▰▰▰▰▰▰▰", text)
+        self.assertNotIn("Осталось", text)
+
+    def test_step2_album_summary_shows_missing_and_duplicates(self):
+        text = replies.step2_album_summary(8, 10, duplicates=1)
+        self.assertIn("8/10", text)
+        self.assertIn("Дубликатов не засчитано: <b>1</b>", text)
+        self.assertIn("Осталось прислать ещё <b>2</b>", text)
+
 
 class TestPremiumStyle(unittest.TestCase):
     def test_welcome_fits_photo_caption(self):

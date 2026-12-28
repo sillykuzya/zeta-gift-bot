@@ -40,6 +40,8 @@ REVIEWS_URL = os.getenv("REVIEWS_URL", "").strip()
 STEP1_TIMEOUT = 5 * 60
 STEP2_TIMEOUT = 20 * 60
 MODERATION_TIMEOUT = 60
+# Сколько секунд тишины ждать после последнего фото альбома, прежде чем обработать его целиком
+ALBUM_BATCH_DELAY = 4.0
 
 # --- Прочие константы ---
 STEP2_REQUIRED_SCREENSHOTS = 10

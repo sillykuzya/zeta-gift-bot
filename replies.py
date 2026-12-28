@@ -187,11 +187,17 @@ def step2_duplicate(count: int, required: int) -> str:
     )
 
 
-def step2_album_summary(count: int, required: int) -> str:
-    return (
-        f"📸 <b>АЛЬБОМ ПОЛУЧЕН</b> · <b>{count}/{required}</b>\n"
-        f"{progress_bar(count, required)}"
-    )
+def step2_album_summary(count: int, required: int, duplicates: int = 0) -> str:
+    missing = max(required - count, 0)
+    lines = [
+        f"📸 <b>АЛЬБОМ ПРИНЯТ</b> · <b>{count}/{required}</b>",
+        progress_bar(count, required),
+    ]
+    if duplicates:
+        lines.append(f"⚠️ Дубликатов не засчитано: <b>{duplicates}</b>")
+    if missing:
+        lines.append(f"Осталось прислать ещё <b>{missing}</b> — можно альбомом или по одному.")
+    return "\n".join(lines)
 
 
 # ---------------- проверка подписок ----------------

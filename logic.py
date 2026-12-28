@@ -187,62 +187,96 @@ async def revert_to_task(bot: Bot, user_id: int, step: int, task_text: str):
     await send_message_safe(bot, user_id, replies.MODERATION_FORWARD_FAILED)
 
 
-_album_tasks: dict[int, asyncio.Task] = {}
+# ---------------- АЛЬБОМ ШАГА 2 (пакетная обработка) ----------------
+# Альбом приходит несколькими апдейтами подряд. Копим фото в памяти и после
+# ALBUM_BATCH_DELAY секунд тишины обрабатываем весь альбом одним пакетом: так
+# медленные запросы к БД не растягивают приём на десятки секунд, а сводка не
+# успевает показать «9/10», пока последнее фото ещё в очереди на обработку.
+
+_album_buffers: dict[tuple[int, str], list[tuple[str, str | None]]] = {}
+_album_tasks: dict[tuple[int, str], asyncio.Task] = {}
 
 
-def schedule_album_summary(bot: Bot, user_id: int, delay: float = 4.0):
-    """Альбом присылает фото несколькими апдейтами подряд — ждём delay сек после
-    последнего и, если задание ещё не набрало 10 фото, шлём одно сводное сообщение."""
-    old = _album_tasks.get(user_id)
+def buffer_step2_album_photo(
+    bot: Bot, user_id: int, media_group_id: str, file_id: str, file_unique_id: str | None = None,
+):
+    """Добавляет фото альбома в буфер и перезапускает таймер тишины."""
+    key = (user_id, media_group_id)
+    _album_buffers.setdefault(key, []).append((file_id, file_unique_id))
+    old = _album_tasks.get(key)
     if old and not old.done():
         old.cancel()
-    _album_tasks[user_id] = asyncio.create_task(_album_summary_worker(bot, user_id, delay))
+    _album_tasks[key] = asyncio.create_task(_album_batch_worker(bot, user_id, media_group_id))
 
 
-async def _album_summary_worker(bot: Bot, user_id: int, delay: float):
+async def _album_batch_worker(bot: Bot, user_id: int, media_group_id: str):
+    key = (user_id, media_group_id)
     try:
-        await asyncio.sleep(delay)
+        await asyncio.sleep(config.ALBUM_BATCH_DELAY)
     except asyncio.CancelledError:
+        return  # пришло ещё фото — таймер перезапущен
+    photos = _album_buffers.pop(key, [])
+    _album_tasks.pop(key, None)
+    if not photos:
         return
-    _album_tasks.pop(user_id, None)
-    user = await db.get_user(user_id)
-    if user and user["status"] == config.STATUS_STEP2_TASK:
-        count = len(await db.get_task_photos(user_id))
-        await send_message_safe(
-            bot, user_id, replies.step2_album_summary(count, config.STEP2_REQUIRED_SCREENSHOTS)
-        )
+    try:
+        await process_step2_album(bot, user_id, photos)
+    except Exception:
+        log.exception("Ошибка пакетной обработки альбома (user %s)", user_id)
+        await db.release_unconfirmed_screenshots(user_id)
 
 
-async def append_step2_photo(
-    bot: Bot, user_id: int, username: str | None, file_id: str,
-    file_unique_id: str | None = None, notify_progress: bool = True,
-):
+async def process_step2_album(bot: Bot, user_id: int, photos: list[tuple[str, str | None]]):
+    """Обрабатывает весь альбом одним пакетом: одна проверка пользователя, один
+    batch-запрос антифрода и один атомарный UPDATE task_photos."""
     user = await db.get_user(user_id)
     if user is None or user["status"] != config.STATUS_STEP2_TASK:
         return  # задание уже сдано/сброшено — лишние фото из альбома игнорируем
 
-    if file_unique_id and not await db.claim_screenshot(file_unique_id, user_id, 2):
-        # тот же скриншот уже принимался (сейчас или раньше) — не засчитываем
-        if notify_progress:
-            count = len(await db.get_task_photos(user_id))
-            await send_message_safe(
-                bot, user_id, replies.step2_duplicate(count, config.STEP2_REQUIRED_SCREENSHOTS)
-            )
-        return
+    unique_ids = [uid for _, uid in photos if uid]
+    accepted = await db.claim_screenshots_batch(unique_ids, user_id, 2)
+    new_file_ids: list[str] = []
+    duplicates = 0
+    used: set[str] = set()
+    for file_id, uid in photos:
+        if uid is None:
+            new_file_ids.append(file_id)
+            continue
+        if uid in used or uid not in accepted:
+            duplicates += 1  # тот же скриншот уже принимался — не засчитываем
+            continue
+        used.add(uid)
+        new_file_ids.append(file_id)
 
-    count = await db.append_task_photo(user_id, file_id)
+    log.info(
+        "Альбом шага 2 (user %s): получено %s фото, новых %s, дубликатов %s",
+        user_id, len(photos), len(new_file_ids), duplicates,
+    )
+    if new_file_ids:
+        count = await db.append_task_photos(user_id, new_file_ids)
+    else:
+        count = len(await db.get_task_photos(user_id))
     if count < config.STEP2_REQUIRED_SCREENSHOTS:
-        if notify_progress:
-            await send_message_safe(
-                bot, user_id, replies.step2_progress(count, config.STEP2_REQUIRED_SCREENSHOTS)
-            )
+        await send_message_safe(
+            bot, user_id,
+            replies.step2_album_summary(count, config.STEP2_REQUIRED_SCREENSHOTS, duplicates=duplicates),
+        )
         return
+    await _submit_step2(bot, user_id, user["username"])
 
-    scheduler.cancel_job(f"task:{user_id}")
+
+async def _submit_step2(bot: Bot, user_id: int, username: str | None):
+    """Отправляет накопленные 10 скриншотов на модерацию.
+    Статус меняется атомарно, поэтому параллельный вызов не создаст вторую заявку."""
     user = await db.get_user(user_id)
-    photos = await db.get_task_photos(user_id)
-    photos = photos[: config.STEP2_REQUIRED_SCREENSHOTS]
-    await db.set_status(user_id, config.STATUS_STEP2_REVIEW)
+    if user is None or user["status"] != config.STATUS_STEP2_TASK:
+        return
+    photos = (await db.get_task_photos(user_id))[: config.STEP2_REQUIRED_SCREENSHOTS]
+    if len(photos) < config.STEP2_REQUIRED_SCREENSHOTS:
+        return
+    if not await db.transition_status(user_id, config.STATUS_STEP2_TASK, config.STATUS_STEP2_REVIEW):
+        return
+    scheduler.cancel_job(f"task:{user_id}")
     item_id = await db.create_moderation_item(user_id, 2, user["task_text"], photos)
 
     media = [InputMediaPhoto(media=p) for p in photos]
@@ -263,6 +297,33 @@ async def append_step2_photo(
     await db.confirm_screenshots(user_id)
     scheduler.schedule_once(f"mod:{item_id}", config.MODERATION_TIMEOUT, handle_moderation_timeout, bot, item_id)
     await send_message_safe(bot, user_id, replies.SCREENSHOTS_SENT_STEP2)
+
+
+async def append_step2_photo(
+    bot: Bot, user_id: int, username: str | None, file_id: str,
+    file_unique_id: str | None = None, notify_progress: bool = True,
+):
+    user = await db.get_user(user_id)
+    if user is None or user["status"] != config.STATUS_STEP2_TASK:
+        return  # задание уже сдано/сброшено — лишние фото игнорируем
+
+    if file_unique_id and not await db.claim_screenshot(file_unique_id, user_id, 2):
+        # тот же скриншот уже принимался (сейчас или раньше) — не засчитываем
+        if notify_progress:
+            count = len(await db.get_task_photos(user_id))
+            await send_message_safe(
+                bot, user_id, replies.step2_duplicate(count, config.STEP2_REQUIRED_SCREENSHOTS)
+            )
+        return
+
+    count = await db.append_task_photo(user_id, file_id)
+    if count < config.STEP2_REQUIRED_SCREENSHOTS:
+        if notify_progress:
+            await send_message_safe(
+                bot, user_id, replies.step2_progress(count, config.STEP2_REQUIRED_SCREENSHOTS)
+            )
+        return
+    await _submit_step2(bot, user_id, username)
 
 
 # ---------------- РЕШЕНИЕ МОДЕРАЦИИ ----------------
