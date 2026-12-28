@@ -222,18 +222,7 @@ async def append_step2_photo(
 
 # ---------------- РЕШЕНИЕ МОДЕРАЦИИ ----------------
 
-async def process_moderation_decision(bot: Bot, item_id: int, approved: bool, moderator_id: int | None):
-    item = await db.get_moderation_item(item_id)
-    if item is None or item["status"] != "pending":
-        return  # уже обработано (модератор нажал раньше таймера или наоборот)
-
-    # Атомарно забираем заявку: только один из одновременных вызовов
-    # (кнопка модератора / таймаут) продолжит обработку
-    if not await db.claim_moderation_item(item_id, "approved" if approved else "rejected", moderator_id):
-        return
-
-    scheduler.cancel_job(f"mod:{item_id}")
-
+async def _delete_moderation_messages(bot: Bot, item):
     group_ids = json.loads(item["group_message_ids"]) if item["group_message_ids"] else []
     for mid in group_ids:
         try:
@@ -246,8 +235,31 @@ async def process_moderation_decision(bot: Bot, item_id: int, approved: bool, mo
         except TelegramBadRequest:
             pass
 
+
+async def process_moderation_decision(bot: Bot, item_id: int, approved: bool, moderator_id: int | None):
+    item = await db.get_moderation_item(item_id)
+    if item is None or item["status"] != "pending":
+        return  # уже обработано (модератор нажал раньше таймера или наоборот)
+
     user_id = item["user_id"]
     step = item["step"]
+    expected_status = config.STATUS_STEP1_REVIEW if step == 1 else config.STATUS_STEP2_REVIEW
+    user = await db.get_user(user_id)
+    if user is None or user["status"] != expected_status:
+        # заявка устарела: пользователь уже не на этом шаге (например, старая «висящая»
+        # заявка из БД, а пользователь начинал заново) — не одобряем и не отклоняем
+        if await db.claim_moderation_item(item_id, "error", moderator_id):
+            scheduler.cancel_job(f"mod:{item_id}")
+            await _delete_moderation_messages(bot, item)
+        return
+
+    # Атомарно забираем заявку: только один из одновременных вызовов
+    # (кнопка модератора / таймаут) продолжит обработку
+    if not await db.claim_moderation_item(item_id, "approved" if approved else "rejected", moderator_id):
+        return
+
+    scheduler.cancel_job(f"mod:{item_id}")
+    await _delete_moderation_messages(bot, item)
 
     if approved:
         await db.reset_attempts(user_id, step)
@@ -401,8 +413,15 @@ async def recover_on_startup(bot: Bot):
             handle_task_timeout, bot, row["user_id"], step,
         )
 
-    # 4. Ожидающие модерации — по оставшемуся времени до авто-одобрения
+    # 4. Ожидающие модерации — по оставшемуся времени до авто-одобрения.
+    # Заявки, чей пользователь уже не на этом шаге (устаревшие), закрываем как error,
+    # чтобы автоодобрение не выдало ему задание следующего шага.
     for row in await db.list_pending_moderation():
+        user = await db.get_user(row["user_id"])
+        expected = config.STATUS_STEP1_REVIEW if row["step"] == 1 else config.STATUS_STEP2_REVIEW
+        if user is None or user["status"] != expected:
+            await db.claim_moderation_item(row["id"], "error", None)
+            continue
         elapsed = (now - row["created_at"]).total_seconds()
         scheduler.schedule_once(
             f"mod:{row['id']}", max(0, int(config.MODERATION_TIMEOUT - elapsed)),
