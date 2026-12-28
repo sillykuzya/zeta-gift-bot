@@ -86,6 +86,16 @@ def manager_deeplink(username: str, nft_number: int) -> str:
 
 # ---------------- ПОДАРОК (бросок кубика сразу после «Начать») ----------------
 
+def _gift_photo(nft, number: int):
+    """Картинка подарка: file_id/ссылка из админки, а если пусто — локальный ассет."""
+    if nft["image_url"]:
+        return nft["image_url"]
+    local_path = os.path.join(config.ASSETS_DIR, f"gift_{number}.png")
+    if os.path.isfile(local_path):
+        return FSInputFile(local_path)
+    return None
+
+
 async def assign_gift(bot: Bot, user_id: int, chat_id: int):
     dice_msg = await bot.send_dice(chat_id, emoji="🎲")
     await asyncio.sleep(4)
@@ -96,14 +106,18 @@ async def assign_gift(bot: Bot, user_id: int, chat_id: int):
     kb = keyboards.continue_kb()
 
     if nft:
-        # Сначала карточка-текст с кнопкой «ПОЕХАЛИ», затем сама NFT-картинка:
-        # после нажатия кнопки текст удаляется, а карточка-трофей остаётся в чате.
+        # Карточка подарка и текст — одним сообщением: фото с подписью и кнопкой
+        # «ПОЕХАЛИ». После нажатия кнопка убирается, карточка остаётся трофеем.
         text = replies.gift_assigned(nft["name"], nft["description"], number=value)
-        sent = await send_message_safe(bot, chat_id, text, parse_mode="HTML", reply_markup=kb)
-        if sent is not None and nft["image_url"]:
+        photo = _gift_photo(nft, value)
+        sent_photo = False
+        if photo is not None:
             for attempt in range(2):
                 try:
-                    await bot.send_photo(chat_id, nft["image_url"])
+                    await bot.send_photo(
+                        chat_id, photo, caption=text, parse_mode="HTML", reply_markup=kb,
+                    )
+                    sent_photo = True
                     break
                 except TelegramRetryAfter as e:
                     if attempt == 0:
@@ -112,8 +126,13 @@ async def assign_gift(bot: Bot, user_id: int, chat_id: int):
                     log.warning("Флуд-контроль при отправке карточки подарка №%s: %s", value, e)
                 except Exception:
                     # например, битый file_id/ссылка в админке — не роняем бросок кубика
-                    log.warning("Не удалось отправить карточку подарка №%s", value, exc_info=True)
+                    log.warning(
+                        "Не удалось отправить карточку подарка №%s с подписью — отправляю текстом",
+                        value, exc_info=True,
+                    )
                     break
+        if not sent_photo:
+            await send_message_safe(bot, chat_id, text, parse_mode="HTML", reply_markup=kb)
     else:
         await send_message_safe(bot, chat_id, replies.gift_assigned_fallback(value), reply_markup=kb)
 

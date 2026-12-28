@@ -166,7 +166,14 @@ async def cb_begin_tasks(callback: CallbackQuery):
         await callback.answer()
         return
     await callback.answer()
-    await _try_delete(callback.message)
+    if callback.message.photo:
+        # карточка-трофей отправлена фото с подписью — не удаляем её, просто убираем кнопку
+        try:
+            await callback.message.edit_reply_markup(reply_markup=None)
+        except Exception:
+            pass
+    else:
+        await _try_delete(callback.message)
     await logic.issue_step1_task(callback.bot, user_id)
 
 
