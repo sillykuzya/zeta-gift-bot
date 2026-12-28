@@ -19,14 +19,24 @@ from handlers import admin as admin_handlers
 from handlers import manager as manager_handlers
 
 LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
-logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
-# дублируем логи в файл с ротацией (5 МБ × 3 файла)
+# В консоль — только предупреждения и ошибки, чтобы не засорять терминал.
+# Подробные INFO-логи пишутся в bot.log с ротацией (5 МБ × 3 файла).
+_root = logging.getLogger()
+_root.setLevel(logging.INFO)
+_console = logging.StreamHandler()
+_console.setLevel(logging.WARNING)
+_console.setFormatter(logging.Formatter(LOG_FORMAT))
+_root.addHandler(_console)
 try:
     _file_handler = RotatingFileHandler("bot.log", maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8")
+    _file_handler.setLevel(logging.INFO)
     _file_handler.setFormatter(logging.Formatter(LOG_FORMAT))
-    logging.getLogger().addHandler(_file_handler)
+    _root.addHandler(_file_handler)
 except OSError:
     pass
+# самые шумные логгеры библиотек — в файл, но не в консоль
+for _noisy in ("aiogram.event", "aiohttp.access"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 log = logging.getLogger(__name__)
 
 
