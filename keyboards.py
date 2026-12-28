@@ -4,32 +4,32 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 def start_kb() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    kb.button(text="🚀 Начать", callback_data="start_game")
+    kb.button(text="🚀 НАЧАТЬ", callback_data="start_game")
     return kb.as_markup()
 
 
 def continue_kb() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    kb.button(text="🔥 Поехали", callback_data="begin_tasks")
+    kb.button(text="🔥 ПОЕХАЛИ", callback_data="begin_tasks")
     return kb.as_markup()
 
 
 def manager_kb(link: str) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    kb.button(text="✉️ Написать менеджеру", url=link)
+    kb.button(text="✉️ НАПИСАТЬ МЕНЕДЖЕРУ", url=link)
     return kb.as_markup()
 
 
 def given_kb(user_id: int) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    kb.button(text="✅ Выдано", callback_data=f"given:{user_id}")
+    kb.button(text="✅ ВЫДАНО", callback_data=f"given:{user_id}")
     return kb.as_markup()
 
 
 def moderation_kb(item_id: int) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    kb.button(text="✅ Одобрить", callback_data=f"mod:approve:{item_id}")
-    kb.button(text="❌ Отклонить", callback_data=f"mod:reject:{item_id}")
+    kb.button(text="✅ ОДОБРИТЬ", callback_data=f"mod:approve:{item_id}")
+    kb.button(text="❌ ОТКЛОНИТЬ", callback_data=f"mod:reject:{item_id}")
     kb.adjust(2)
     return kb.as_markup()
 
@@ -37,8 +37,8 @@ def moderation_kb(item_id: int) -> InlineKeyboardMarkup:
 def sponsors_kb(sponsors) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     for s in sponsors:
-        kb.button(text=f"📢 {s['name']}", url=s["url"])
-    kb.button(text="✅ Проверить подписки", callback_data="check_subs")
+        kb.button(text=f"📣 {s['name']}", url=s["url"])
+    kb.button(text="📢 ПРОВЕРИТЬ ПОДПИСКИ", callback_data="check_subs")
     kb.adjust(1)
     return kb.as_markup()
 

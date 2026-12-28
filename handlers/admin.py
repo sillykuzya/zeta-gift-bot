@@ -227,16 +227,38 @@ async def nft_name_input(message: Message, state: FSMContext):
 async def nft_description_input(message: Message, state: FSMContext):
     await state.update_data(description=message.text)
     await state.set_state(NFTStates.waiting_image)
-    await message.answer("Пришли ссылку на картинку подарка (или отправь «-», если без картинки):")
+    await message.answer(
+        "Пришли <b>картинку подарка</b>: просто отправь фото (рекомендуется) или ссылку на изображение.\n"
+        "Если картинка не нужна — отправь «-».",
+        parse_mode="HTML",
+    )
+
+
+@router.message(NFTStates.waiting_image, F.photo)
+async def nft_image_photo(message: Message, state: FSMContext):
+    """Картинка загружается прямо в чат с ботом: сохраняем Telegram file_id
+    (хостинг не нужен, файл живёт на серверах Telegram)."""
+    await _save_nft_with_image(message, state, message.photo[-1].file_id)
+
+
+@router.message(NFTStates.waiting_image, F.text)
+async def nft_image_text(message: Message, state: FSMContext):
+    text = message.text.strip()
+    image_url = None if text == "-" else text
+    await _save_nft_with_image(message, state, image_url)
 
 
 @router.message(NFTStates.waiting_image)
-async def nft_image_input(message: Message, state: FSMContext):
+async def nft_image_invalid(message: Message, state: FSMContext):
+    await message.answer("Нужно фото или ссылка на изображение. Пришли ещё раз (или «-» — без картинки):")
+
+
+async def _save_nft_with_image(message: Message, state: FSMContext, image_url: str | None):
     data = await state.get_data()
-    image_url = None if message.text.strip() == "-" else message.text.strip()
     await db.upsert_nft(data["number"], data["name"], data["description"], image_url)
     await state.clear()
-    await message.answer("✅ NFT сохранён.", reply_markup=keyboards.nft_menu_kb())
+    suffix = "с картинкой" if image_url else "без картинки"
+    await message.answer(f"✅ NFT №{data['number']} сохранён ({suffix}).", reply_markup=keyboards.nft_menu_kb())
 
 
 @router.callback_query(F.data == "adm:nft:del")

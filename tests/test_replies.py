@@ -57,5 +57,34 @@ class TestProgress(unittest.TestCase):
         self.assertIn("не считается", text)
 
 
+class TestPremiumStyle(unittest.TestCase):
+    def test_welcome_fits_photo_caption(self):
+        # подпись к фото в Telegram — не длиннее 1024 символов
+        self.assertLessEqual(len(replies.WELCOME), 1024)
+        self.assertIn("ZETA GIFT", replies.WELCOME)
+        self.assertIn("<blockquote>", replies.WELCOME)
+        self.assertIn(replies.DIVIDER, replies.WELCOME)
+
+    def test_key_texts_use_card_style(self):
+        texts = [
+            replies.step1_task("x"),
+            replies.step2_task("x"),
+            replies.STEP3_SPONSORS,
+            replies.ALL_CHECKS_PASSED,
+            replies.gift_assigned("Gift", "Desc"),
+            replies.manager_notify("@user", 1),
+            replies.manager_instructions(50),
+            replies.rejected_retry(2),
+            replies.TASK_TIMEOUT,
+        ]
+        for text in texts:
+            self.assertIn(replies.DIVIDER, text)
+            self.assertIn("<b>", text)
+
+    def test_gift_card_messages_under_caption_limit(self):
+        self.assertLessEqual(len(replies.gift_assigned("Zeta Genesis NFT", "Описание подарка")), 1024)
+        self.assertLessEqual(len(replies.moderation_caption_step2("@user", "текст", 10)), 1024)
+
+
 if __name__ == "__main__":
     unittest.main()

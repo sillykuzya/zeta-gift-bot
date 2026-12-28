@@ -1,11 +1,12 @@
 import asyncio
 import json
 import logging
+import os
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 from aiogram import Bot
-from aiogram.types import InputMediaPhoto
+from aiogram.types import FSInputFile, InputMediaPhoto
 from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 
 import config
@@ -40,6 +41,40 @@ def _deadline(seconds: int) -> str:
     return (datetime.now() + timedelta(seconds=seconds)).strftime("%H:%M")
 
 
+# ---------------- ПРИВЕТСТВИЕ (баннер) ----------------
+
+def _welcome_photo():
+    """Источник картинки для приветствия: file_id из WELCOME_IMAGE или локальный баннер."""
+    if config.WELCOME_IMAGE:
+        return config.WELCOME_IMAGE
+    local_path = os.path.join(config.ASSETS_DIR, "welcome.png")
+    if os.path.isfile(local_path):
+        return FSInputFile(local_path)
+    return None
+
+
+async def send_welcome(bot: Bot, chat_id: int):
+    """Отправляет премиум-баннер с приветствием. Если картинки нет или Telegram её
+    не принял — gracefully откатывается на обычное текстовое сообщение."""
+    photo = _welcome_photo()
+    if photo is not None:
+        for attempt in range(2):
+            try:
+                return await bot.send_photo(
+                    chat_id, photo, caption=replies.WELCOME,
+                    reply_markup=keyboards.start_kb(), parse_mode="HTML",
+                )
+            except TelegramRetryAfter as e:
+                if attempt == 0:
+                    await asyncio.sleep(e.retry_after + 1)
+                    continue
+                log.warning("Флуд-контроль при отправке баннера в %s: %s", chat_id, e)
+            except Exception:
+                log.warning("Не удалось отправить баннер приветствия в %s — отправляю текст", chat_id, exc_info=True)
+                break
+    await send_message_safe(bot, chat_id, replies.WELCOME, reply_markup=keyboards.start_kb())
+
+
 def user_mention(user_id: int, username: str | None) -> str:
     return f"@{username}" if username else f"<a href='tg://user?id={user_id}'>{user_id}</a>"
 
@@ -64,13 +99,23 @@ async def assign_gift(bot: Bot, user_id: int, chat_id: int):
         text = replies.gift_assigned(nft["name"], nft["description"])
         if nft["image_url"]:
             try:
-                await bot.send_photo(chat_id, nft["image_url"], caption=text, parse_mode="HTML", reply_markup=kb)
+                await bot.send_photo(
+                    chat_id, nft["image_url"], caption=text, parse_mode="HTML", reply_markup=kb,
+                )
                 return
-            except TelegramBadRequest:
-                pass
-        await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=kb)
+            except TelegramRetryAfter as e:
+                await asyncio.sleep(e.retry_after + 1)
+                try:
+                    await bot.send_photo(chat_id, nft["image_url"], caption=text, parse_mode="HTML", reply_markup=kb)
+                    return
+                except Exception:
+                    log.warning("Не удалось отправить карточку подарка №%s — отправляю текстом", value, exc_info=True)
+            except Exception:
+                # например, битый file_id/ссылка в админке — не роняем бросок кубика
+                log.warning("Не удалось отправить карточку подарка №%s — отправляю текстом", value, exc_info=True)
+        await send_message_safe(bot, chat_id, text, parse_mode="HTML", reply_markup=kb)
     else:
-        await bot.send_message(chat_id, replies.gift_assigned_fallback(value), reply_markup=kb)
+        await send_message_safe(bot, chat_id, replies.gift_assigned_fallback(value), reply_markup=kb)
 
 
 # ---------------- ВЫДАЧА ЗАДАНИЙ ----------------

@@ -101,7 +101,7 @@ async def cmd_start(message: Message):
         status = user["status"]
 
     if status == config.STATUS_NEW:
-        await message.answer(replies.WELCOME, reply_markup=keyboards.start_kb())
+        await logic.send_welcome(message.bot, message.chat.id)
     elif status == config.STATUS_ROLLING:
         await message.answer(replies.ROLLING_REMINDER)
     elif status == config.STATUS_GIFT_ASSIGNED:

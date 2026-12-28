@@ -23,6 +23,15 @@ MANAGER_IDS = {int(x) for x in os.getenv("MANAGER_IDS", "").split(",") if x.stri
 # Юзернейм менеджера, который выдаёт подарки (без @) — используется в deep-link кнопке
 MANAGER_USERNAME = os.getenv("MANAGER_USERNAME", "manager_username")
 
+# --- Визуал ---
+# Каталог проекта и локальные ассеты (баннер приветствия и карточки подарков)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+ASSETS_DIR = os.path.join(BASE_DIR, "assets")
+
+# file_id баннера приветствия (необязательно). Если пусто — берётся локальный
+# assets/welcome.png; если и его нет — приветствие отправится обычным текстом.
+WELCOME_IMAGE = os.getenv("WELCOME_IMAGE", "").strip()
+
 # --- Тайминги (секунды) ---
 STEP1_TIMEOUT = 5 * 60
 STEP2_TIMEOUT = 20 * 60
