@@ -3,7 +3,9 @@ from datetime import datetime, timedelta, timezone
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.date import DateTrigger
 
-scheduler = AsyncIOScheduler()
+# timezone задаём явно: иначе APScheduler через tzlocal читает системную зону
+# (в Termux без tzdata/zoneinfo это падает с ZoneInfoNotFoundError)
+scheduler = AsyncIOScheduler(timezone="UTC")
 
 
 def schedule_once(job_id: str, delay_seconds: int, coro_func, *args):
