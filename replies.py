@@ -29,11 +29,11 @@ LOCKED_STATUS = (
 )
 
 WELCOME = (
-    "🎁 <b>ZETA GIFT</b> · <i>розыгрыш NFT-подарков</i>\n"
+    "🎁 <b>ZETA GIFT</b> · <i>розыгрыш NFT-подарков Telegram</i>\n"
     f"{DIVIDER}\n"
     "<b>Брось кубик и получи подарок</b> 👇🎁\n"
-    "<blockquote>1–6 — у каждой грани кубика своя NFT-карточка.\n"
-    "Выполни 3 простых шага и забери её.</blockquote>"
+    "<blockquote>1–6 — у каждой грани кубика свой реальный коллекционный подарок Telegram.\n"
+    "Выполни 3 простых шага и забери его.</blockquote>"
 )
 
 GIFT_ASSIGNED_REMINDER = (
@@ -331,12 +331,14 @@ ALL_CHECKS_PASSED = (
 
 
 def gift_assigned(name: str, description: str, number: int | None = None) -> str:
-    title = f"<b>{escape(name)}</b>" if number is None else f"<b>{escape(name)} #{number}</b>"
+    # number — номер грани кубика (1–6), а не номер коллекционного экземпляра,
+    # поэтому пишем «подарок №N», чтобы не путать с реальным #123 у NFT.
+    lot = f" · подарок №{number}" if number is not None else ""
     return (
         "✅ <b>Успешно, вы успели!</b>\n"
         "Вам выпал подарок\n\n"
-        "<blockquote>🎁 <b>ZETA GIFT</b>\n"
-        f"{title}\n"
+        f"<blockquote>🎁 <b>ZETA GIFT</b>{lot}\n"
+        f"<b>{escape(name)}</b>\n"
         f"{escape(description)}</blockquote>\n\n"
         "💎 Осталось выполнить 3 простых шага.\n"
         "Жми <b>«ПОЕХАЛИ»</b> 👇"
@@ -347,7 +349,7 @@ def gift_assigned_fallback(value: int) -> str:
     return (
         "✅ <b>Успешно, вы успели!</b>\n"
         "Вам выпал подарок\n\n"
-        f"<blockquote>🎁 <b>ZETA GIFT</b>\n<b>Подарок #{value}</b></blockquote>\n\n"
+        f"<blockquote>🎁 <b>ZETA GIFT</b>\n<b>Подарок №{value}</b></blockquote>\n\n"
         "💎 Осталось выполнить 3 простых шага.\n"
         "Жми <b>«ПОЕХАЛИ»</b> 👇"
     )

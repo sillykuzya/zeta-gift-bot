@@ -67,9 +67,16 @@ class TestPremiumStyle(unittest.TestCase):
         self.assertIn(replies.DIVIDER, replies.WELCOME)
 
     def test_gift_assigned_shows_number(self):
-        text = replies.gift_assigned("Golden Ticket", "Описание", number=1)
+        text = replies.gift_assigned("Плюш Пепе", "Описание подарка", number=1)
         self.assertIn("Успешно, вы успели", text)
-        self.assertIn("Golden Ticket #1", text)
+        self.assertIn("подарок №1", text)
+        self.assertIn("<b>Плюш Пепе</b>", text)
+        self.assertNotIn("Плюш Пепе #1", text)
+        self.assertIn("Вам выпал подарок", text)
+
+    def test_gift_fallback_shows_lot_number(self):
+        text = replies.gift_assigned_fallback(4)
+        self.assertIn("Подарок №4", text)
         self.assertIn("Вам выпал подарок", text)
 
     def test_reviews_card_shows_counts(self):
@@ -95,7 +102,12 @@ class TestPremiumStyle(unittest.TestCase):
             self.assertIn("<b>", text)
 
     def test_gift_card_messages_under_caption_limit(self):
-        self.assertLessEqual(len(replies.gift_assigned("Zeta Genesis NFT", "Описание подарка")), 1024)
+        long_name = "Астральный осколок"
+        long_desc = (
+            "Астральный осколок (Astral Shard) — сияющий ледяной кристалл из коллекции "
+            "подарков Telegram: грани переливаются на свету."
+        )
+        self.assertLessEqual(len(replies.gift_assigned(long_name, long_desc, number=6)), 1024)
         self.assertLessEqual(len(replies.moderation_caption_step2("@user", "текст", 10)), 1024)
 
 
